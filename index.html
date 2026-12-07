@@ -59,7 +59,18 @@
   #music-toggle .icon-off { display: none; }
   #music-toggle[aria-pressed="false"] .icon-on { display: none; }
   #music-toggle[aria-pressed="false"] .icon-off { display: block; }
-  #help-open:focus-visible, #music-toggle:focus-visible, #help-close:focus-visible {
+
+  /* The gravity button: phones have no G key, so they tap this instead */
+  #gravity-toggle {
+    position: fixed; right: 16px; top: 66px; z-index: 10;
+    width: 40px; height: 40px; border: 0; border-radius: 50%;
+    background: rgba(244, 241, 222, 0.92); color: #1c1c1a;
+    font: 700 18px/1 ui-monospace, monospace; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  #gravity-toggle[aria-pressed="true"] { background: #1c1c1a; color: #f4f1de; }
+
+  #help-open:focus-visible, #music-toggle:focus-visible, #gravity-toggle:focus-visible, #help-close:focus-visible {
     outline: 2px solid #3391CF; outline-offset: 2px;
   }
 </style>
@@ -78,14 +89,17 @@
     <li><span>✏️</span><span><b>Press and drag on an empty spot</b> to draw your own star.</span></li>
     <li><span>👆</span><span><b>Tap an empty spot</b> for a brand new picture.</span></li>
     <li><span>🥞</span><span><b>Double-click a star</b> to flip which way it spins.</span></li>
+    <li><span>🌍</span><span><b>Press G</b> to make stars fall and bounce off the floor, or to tilt your phone and roll them around.</span></li>
   </ul>
   <p class="keys">
     <kbd>Space</kbd> new picture ·
     <kbd>R</kbd> <kbd>L</kbd> <kbd>M</kbd> spin right / left / mixed ·
+    <kbd>G</kbd> gravity on / off ·
     <kbd>H</kbd> show or hide this help
   </p>
 </div>
 <button id="help-open" aria-label="Show help">?</button>
+<button id="gravity-toggle" aria-label="Gravity" aria-pressed="false" title="Gravity on / off (G)">G</button>
 
 <!-- Background music: starts on the first click or tap, the button mutes it -->
 <button id="music-toggle" aria-label="Music" aria-pressed="true" title="Mute or unmute music">
@@ -109,6 +123,10 @@ function showHelp(show) {
 }
 document.getElementById("help-close").onclick = () => showHelp(false);
 document.getElementById("help-open").onclick = () => showHelp(true);
+document.getElementById("gravity-toggle").onclick = (e) => {
+	toggleGravity();
+	e.currentTarget.blur(); // so pressing Space afterwards doesn't tap the button again
+};
 </script>
 <script>
 // Background music from YouTube.
@@ -177,7 +195,10 @@ function stopListeningForFirstTouch() {
 }
 for (const type of firstTouchEvents) document.addEventListener(type, onFirstTouch, true);
 
-musicButton.addEventListener("click", () => setMusicMuted(!musicMuted));
+musicButton.addEventListener("click", (e) => {
+	setMusicMuted(!musicMuted);
+	e.currentTarget.blur(); // so pressing Space or G afterwards doesn't tap the button again
+});
 setMusicMuted(false);
 </script>
 <script src="https://www.youtube.com/iframe_api" async></script>
@@ -219,6 +240,14 @@ let springiness = 0.08; // how strongly a dragged star is pulled toward your mou
 let flowiness = 0.8;    // closer to 1 = more swooshy and wobbly, smaller = stiffer
 let friction = 0.94;    // closer to 1 = stars slide further after a push
 let bounciness = 0.6;   // how bouncy bumps are (0 = no bounce, 1 = super bouncy)
+
+// (new) Gravity mode: press G (or tap the G button) and the stars fall
+let gravityOn = false;
+let gravityStrength = 0.5; // how hard the stars are pulled down
+let airDrag = 0.99;        // in gravity mode, stars only slow down a tiny bit in the air
+let floorBounce = 0.6;     // how bouncy the floor and walls are
+let tiltX = 0, tiltY = 1;  // which way is "down". On a phone, tilting changes this.
+let tiltListening = false;
 
 function preload() {
 	img = loadImage(IMG_DATA)
@@ -380,6 +409,12 @@ function updateStars() {
 			p.vy += (targetY - p.y) * springiness;
 			p.vx *= flowiness;
 			p.vy *= flowiness;
+		} else if (gravityOn) {
+			// Gravity pulls the star "down" (on a phone, down is wherever you tilt it)
+			p.vx += tiltX * gravityStrength;
+			p.vy += tiltY * gravityStrength;
+			p.vx *= airDrag;
+			p.vy *= airDrag;
 		} else {
 			// Friction slowly stops stars that were pushed.
 			p.vx *= friction;
@@ -405,17 +440,99 @@ function updateStars() {
 			p.spinBoost *= 0.96; // the extra spin from a flick slowly fades away
 		}
 
-		// Walls: bounce off the edges so stars don't leave the paper.
-		if (p.x < 0) { p.x = 0; p.vx *= -0.5; }
-		if (p.x > width) { p.x = width; p.vx *= -0.5; }
-		if (p.y < 0) { p.y = 0; p.vy *= -0.5; }
-		if (p.y > height) { p.y = height; p.vy *= -0.5; }
+		if (gravityOn) {
+			bounceOffWalls(p);
+		} else {
+			// Walls: bounce off the edges so stars don't leave the paper.
+			if (p.x < 0) { p.x = 0; p.vx *= -0.5; }
+			if (p.x > width) { p.x = width; p.vx *= -0.5; }
+			if (p.y < 0) { p.y = 0; p.vy *= -0.5; }
+			if (p.y > height) { p.y = height; p.vy *= -0.5; }
+		}
 	}
 
 	// Check for bumps a few times, so a push can travel along a chain of stars.
 	for (let k = 0; k < 3; k++) {
 		pushApart();
 	}
+}
+
+// (new) Gravity mode walls: the star's edge (not its middle) bounces off the floor and walls.
+// When it touches a wall, it rolls along it, so it spins the way it's rolling.
+function bounceOffWalls(p) {
+	let r = p.bumpR;
+	let rollSpin = 0;
+	let touching = false;
+	if (p.y > height - r) {
+		p.y = height - r;
+		p.vy = p.vy > 1 ? -p.vy * floorBounce : 0; // tiny bounces stop, so stars can rest
+		p.vx *= 0.98; // the floor slows it a little
+		rollSpin += p.vx;
+		touching = true;
+	}
+	if (p.y < r) {
+		p.y = r;
+		p.vy = p.vy < -1 ? -p.vy * floorBounce : 0;
+		p.vx *= 0.98;
+		rollSpin -= p.vx;
+		touching = true;
+	}
+	if (p.x > width - r) {
+		p.x = width - r;
+		p.vx = p.vx > 1 ? -p.vx * floorBounce : 0;
+		p.vy *= 0.98;
+		rollSpin -= p.vy;
+		touching = true;
+	}
+	if (p.x < r) {
+		p.x = r;
+		p.vx = p.vx < -1 ? -p.vx * floorBounce : 0;
+		p.vy *= 0.98;
+		rollSpin += p.vy;
+		touching = true;
+	}
+	if (touching && p !== twisting) {
+		// Rolling: moving a distance of r turns the star by about 57 degrees
+		p.spinBoost = rollSpin / p.r * 57.3 * 0.6;
+	}
+}
+
+// (new) Turn gravity on or off
+function toggleGravity() {
+	gravityOn = !gravityOn;
+	document.getElementById("gravity-toggle").setAttribute("aria-pressed", gravityOn);
+	if (gravityOn) startListeningToTilt();
+}
+
+// (new) Listen to the phone tilting. iPhones ask for permission first,
+// which only works right after a key press or a tap, like turning gravity on.
+function startListeningToTilt() {
+	if (tiltListening || typeof DeviceOrientationEvent === "undefined") return;
+	let listen = () => {
+		tiltListening = true;
+		window.addEventListener("deviceorientation", onTilt);
+	};
+	if (typeof DeviceOrientationEvent.requestPermission === "function") {
+		DeviceOrientationEvent.requestPermission()
+			.then(answer => { if (answer === "granted") listen(); })
+			.catch(() => {}); // no permission: stars just fall straight down
+	} else {
+		listen();
+	}
+}
+
+// (new) Work out which way is "down" from how the phone is tilted
+function onTilt(e) {
+	if (e.beta === null || e.gamma === null) return; // computers without a tilt sensor
+	let toRad = Math.PI / 180;
+	// gamma = tilting left/right, beta = tilting toward/away from you
+	let gx = Math.sin(e.gamma * toRad);
+	let gy = Math.sin(constrain(e.beta, -90, 90) * toRad);
+	// If the phone is turned sideways, turn "down" with it
+	let screenAngle = (screen.orientation ? screen.orientation.angle : window.orientation) || 0;
+	let a = -screenAngle * toRad;
+	tiltX = gx * Math.cos(a) - gy * Math.sin(a);
+	tiltY = gx * Math.sin(a) + gy * Math.cos(a);
 }
 
 // (new) When two stars overlap, push them apart and pass the push along.
@@ -576,6 +693,7 @@ function keyPressed() {
 	if (key === 'r' || key === 'R') setSpinMode("clockwise");        // R = all spin Right (clockwise)
 	if (key === 'l' || key === 'L') setSpinMode("counterclockwise"); // L = all spin Left (counterclockwise)
 	if (key === 'm' || key === 'M') setSpinMode("mixed");            // M = Mixed, some each way
+	if (key === 'g' || key === 'G') toggleGravity();                 // G = Gravity on / off
 }
 
 // (new) Pick a spin direction for a star, depending on the spin mode
