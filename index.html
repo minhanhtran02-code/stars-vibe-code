@@ -42,6 +42,24 @@
     font: 700 20px/1 system-ui, sans-serif; cursor: pointer;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
   }
+
+  /* The palette picker: a row of swatches, one per crayon box */
+  #palettes {
+    position: fixed; left: 16px; top: 16px; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 6px;
+    max-width: calc(100% - 88px); box-sizing: border-box;
+    padding: 6px; border-radius: 12px;
+    background: rgba(244, 241, 222, 0.92);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  #palettes button {
+    width: 30px; height: 30px; padding: 0; cursor: pointer;
+    border: 2px solid rgba(0, 0, 0, 0.15); border-radius: 8px;
+    transition: transform 0.12s ease;
+  }
+  #palettes button:hover { transform: translateY(-2px); }
+  #palettes button[aria-pressed="true"] { border-color: #1c1c1a; box-shadow: 0 0 0 2px rgba(244, 241, 222, 0.92), 0 0 0 4px #1c1c1a; }
+  #palettes button:focus-visible { outline: 2px solid #3391CF; outline-offset: 3px; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
 <script src="img-data.js"></script>
@@ -58,6 +76,7 @@
     <li><span>✏️</span><span><b>Press and drag on an empty spot</b> to draw your own star.</span></li>
     <li><span>👆</span><span><b>Tap an empty spot</b> for a brand new picture.</span></li>
     <li><span>🥞</span><span><b>Double-click a star</b> to flip which way it spins.</span></li>
+    <li><span>🎨</span><span><b>Pick a swatch</b> in the top corner to recolor the stars and keep your picture.</span></li>
   </ul>
   <p class="keys">
     <kbd>Space</kbd> new picture ·
@@ -66,6 +85,9 @@
   </p>
 </div>
 <button id="help-open" aria-label="Show help">?</button>
+
+<!-- The palette picker: filled in by makePaletteSwatches() -->
+<div id="palettes" role="group" aria-label="Color palettes"></div>
 
 <script>
 // Open and close the help card
@@ -160,7 +182,44 @@ function setup() {
 	num = random(100000);
 	paletteSelected = random(palettes);
 	img = img.get(40, 20, img.width - 40, img.height - 20); // trim the gray strip on the left and the rounded top corner
+	makePaletteSwatches();
+	markActiveSwatch();
 	resetAndRestart()
+}
+
+// (new) Make one swatch button per crayon box. Each shows the colors the stars use.
+function makePaletteSwatches() {
+	let row = document.getElementById("palettes");
+	palettes.forEach((pal, n) => {
+		let starColors = pal.slice(1); // randomCol() never picks the first color
+		let step = 100 / starColors.length;
+		let stripes = starColors.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(", ");
+
+		let btn = document.createElement("button");
+		btn.type = "button";
+		btn.style.background = `linear-gradient(135deg, ${stripes})`;
+		btn.setAttribute("aria-label", `Palette ${n + 1}`);
+		btn.onclick = () => switchPalette(pal);
+		row.appendChild(btn);
+	});
+}
+
+// (new) Light up the swatch for the crayon box we are using
+function markActiveSwatch() {
+	let n = palettes.indexOf(paletteSelected);
+	document.querySelectorAll("#palettes button").forEach((btn, k) => {
+		btn.setAttribute("aria-pressed", k === n ? "true" : "false");
+	});
+}
+
+// (new) Switch crayon boxes and recolor the stars, but keep the picture
+function switchPalette(pal) {
+	paletteSelected = pal;
+	for (let p of stars) {
+		p.col = randomCol();
+	}
+	if (drawing) drawing.col = randomCol();
+	markActiveSwatch();
 }
 
 function draw() {
@@ -465,6 +524,8 @@ function mouseReleased() {
 }
 
 function keyPressed() {
+	// Space on a focused button presses that button, so don't also make a new picture
+	if (key === ' ' && document.activeElement && document.activeElement.tagName === "BUTTON") return;
 	if (key === ' ') newPicture();
 	if (key === 'h' || key === 'H') showHelp(document.getElementById("help").classList.contains("hidden"));
 	if (key === 'r' || key === 'R') setSpinMode("clockwise");        // R = all spin Right (clockwise)
@@ -501,6 +562,7 @@ function newPicture() {
 	num = random(100000);               // pick a new lucky number
 	paletteSelected = random(palettes); // pick a new crayon box
 	resetAndRestart();
+	markActiveSwatch();
 }
 
 // (new) Show a hand in the middle of a star, and a ring near the edge for turning
