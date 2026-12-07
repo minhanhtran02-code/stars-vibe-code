@@ -42,6 +42,26 @@
     font: 700 20px/1 system-ui, sans-serif; cursor: pointer;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
   }
+
+  /* Background music: the YouTube player is kept off screen, only the sound is used */
+  #music-player {
+    position: fixed; left: -10000px; top: 0; width: 200px; height: 200px;
+    pointer-events: none;
+  }
+  #music-toggle {
+    position: fixed; right: 64px; top: 16px; z-index: 10;
+    display: flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(244, 241, 222, 0.92); color: #1c1c1a; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  #music-toggle svg { width: 20px; height: 20px; }
+  #music-toggle .icon-off { display: none; }
+  #music-toggle[aria-pressed="false"] .icon-on { display: none; }
+  #music-toggle[aria-pressed="false"] .icon-off { display: block; }
+  #help-open:focus-visible, #music-toggle:focus-visible, #help-close:focus-visible {
+    outline: 2px solid #3391CF; outline-offset: 2px;
+  }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
 <script src="img-data.js"></script>
@@ -67,6 +87,21 @@
 </div>
 <button id="help-open" aria-label="Show help">?</button>
 
+<!-- Background music: starts on the first click or tap, the button mutes it -->
+<button id="music-toggle" aria-label="Music" aria-pressed="true" title="Mute or unmute music">
+  <svg class="icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/>
+    <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+    <path d="M18.5 5.5a9 9 0 0 1 0 13"/>
+  </svg>
+  <svg class="icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/>
+    <path d="m16 9 6 6"/>
+    <path d="m22 9-6 6"/>
+  </svg>
+</button>
+<div id="music-player" aria-hidden="true"></div>
+
 <script>
 // Open and close the help card
 function showHelp(show) {
@@ -75,6 +110,77 @@ function showHelp(show) {
 document.getElementById("help-close").onclick = () => showHelp(false);
 document.getElementById("help-open").onclick = () => showHelp(true);
 </script>
+<script>
+// Background music from YouTube.
+// Browsers don't let pages play sound by themselves, so the music
+// starts the first time someone clicks, taps or presses a key.
+const MUSIC_VIDEO_ID = "McYgp-zig5Q";
+const MUSIC_VOLUME = 40; // 0 to 100
+let musicPlayer = null;
+let musicReady = false;
+let musicPlaying = false;
+let musicMuted = false;
+const musicButton = document.getElementById("music-toggle");
+
+function onYouTubeIframeAPIReady() {
+	musicPlayer = new YT.Player("music-player", {
+		width: 200,
+		height: 200,
+		videoId: MUSIC_VIDEO_ID,
+		playerVars: {
+			autoplay: 0,
+			controls: 0,
+			loop: 1,
+			playlist: MUSIC_VIDEO_ID, // needed for looping a single video
+			playsinline: 1,
+			disablekb: 1
+		},
+		events: {
+			onReady: () => {
+				musicReady = true;
+				musicPlayer.setVolume(MUSIC_VOLUME);
+			},
+			onStateChange: (e) => {
+				musicPlaying = e.data === YT.PlayerState.PLAYING;
+				if (musicPlaying) stopListeningForFirstTouch();
+			}
+		}
+	});
+}
+
+function startMusic() {
+	if (!musicReady || musicMuted) return;
+	musicPlayer.unMute();
+	musicPlayer.playVideo();
+}
+
+function setMusicMuted(muted) {
+	musicMuted = muted;
+	musicButton.setAttribute("aria-pressed", String(!muted)); // pressed = music on
+	musicButton.title = muted ? "Unmute music" : "Mute music";
+	if (!musicReady) return;
+	if (muted) {
+		musicPlayer.pauseVideo();
+	} else {
+		startMusic();
+	}
+}
+
+// Keep trying on each click/tap/key until the music is actually playing
+const firstTouchEvents = ["pointerdown", "touchend", "keydown"];
+function onFirstTouch(event) {
+	if (musicButton.contains(event.target)) return; // the button handles itself
+	startMusic();
+}
+function stopListeningForFirstTouch() {
+	for (const type of firstTouchEvents) document.removeEventListener(type, onFirstTouch, true);
+}
+for (const type of firstTouchEvents) document.addEventListener(type, onFirstTouch, true);
+
+musicButton.addEventListener("click", () => setMusicMuted(!musicMuted));
+setMusicMuted(false);
+</script>
+<script src="https://www.youtube.com/iframe_api" async></script>
 <script>
 /*
 Draggable stars!
